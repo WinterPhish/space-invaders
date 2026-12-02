@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"embed"
 	"fmt"
+	"image"
+	"image/color"
 	_ "image/png"
 	"log"
 	"math/rand"
+	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 )
 
@@ -43,6 +47,24 @@ var (
 	deathImage    *ebiten.Image
 	playerDeath1  *ebiten.Image
 	playerDeath2  *ebiten.Image
+
+	enemyBulletImage *ebiten.Image
+	livesImage       *ebiten.Image
+	pixelImage       *ebiten.Image
+)
+
+var (
+	colorSquid        = color.NRGBA{0xe5, 0x8f, 0xb8, 0xff}
+	colorCrab         = color.NRGBA{0x6f, 0xd3, 0xe8, 0xff}
+	colorOctopus      = color.NRGBA{0xe0, 0xb3, 0x4a, 0xff}
+	colorUfo          = color.NRGBA{0xd4, 0x56, 0x4a, 0xff}
+	colorPlayer       = color.NRGBA{0xe6, 0xf0, 0xe8, 0xff}
+	colorLives        = color.NRGBA{0x5f, 0xbf, 0x78, 0xff}
+	colorPlayerBullet = color.NRGBA{0xff, 0xd9, 0x8a, 0xff}
+	colorEnemyBullet  = color.NRGBA{0xcf, 0xe3, 0xd4, 0xff}
+	colorLabel        = color.NRGBA{0x8c, 0xf2, 0xa4, 0xff}
+	colorValue        = color.NRGBA{0xe6, 0xf0, 0xe8, 0xff}
+	colorWarning      = color.NRGBA{0xd4, 0x56, 0x4a, 0xff}
 )
 
 type Game struct {
@@ -98,6 +120,43 @@ type DeathAnimation struct {
 	enemyX int
 	enemyY int
 	frame  int
+}
+
+const autostart = true
+
+//go:embed assets/*.png
+var assetFS embed.FS
+
+func loadTinted(path string, c color.NRGBA) *ebiten.Image {
+	data, err := assetFS.ReadFile(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		log.Fatal(err)
+	}
+	bounds := src.Bounds()
+	dst := image.NewNRGBA(bounds)
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			_, _, _, a := src.At(x, y).RGBA()
+			if a == 0 {
+				continue
+			}
+			dst.SetNRGBA(x, y, color.NRGBA{R: c.R, G: c.G, B: c.B, A: uint8(a >> 8)})
+		}
+	}
+	return ebiten.NewImageFromImage(dst)
+}
+
+// drawRect fills a rectangle with one colour.
+func drawRect(screen *ebiten.Image, x, y, w, h float64, c color.Color) {
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(w, h)
+	op.GeoM.Translate(x, y)
+	op.ColorScale.ScaleWithColor(c)
+	screen.DrawImage(pixelImage, op)
 }
 
 func (g *Game) keyPressed() {
@@ -427,104 +486,74 @@ func (b *EnemyBullets) draw(screen *ebiten.Image) {
 	for _, bullet := range *b {
 		op := &ebiten.DrawImageOptions{}
 		op.GeoM.Translate(float64(bullet.bulletX), float64(bullet.bulletY))
-		screen.DrawImage(bulletImage, op)
+		screen.DrawImage(enemyBulletImage, op)
 	}
 }
 
 func (g *Game) scoreDisplay(screen *ebiten.Image) {
-	ebitenutil.DebugPrintAt(screen, "Score: "+fmt.Sprint(g.score), 10, 10)
+	const top = 10
+	drawText(screen, "SCORE", 12, top, 2, colorLabel)
+	drawText(screen, fmt.Sprintf("%05d", g.score), 12, top+18, 2, colorValue)
+
+	level := fmt.Sprintf("%02d", g.level+1)
+	drawTextCentered(screen, "LEVEL", frameWidth/2, top, 2, colorLabel)
+	drawTextCentered(screen, level, frameWidth/2, top+18, 2, colorValue)
+
+	drawTextRight(screen, "LIVES", frameWidth-12, top, 2, colorLabel)
+	drawTextRight(screen, fmt.Sprint(g.lives), frameWidth-12, top+18, 2, colorValue)
 }
 
 func (g *Game) livesDisplay(screen *ebiten.Image) {
+	// the ground line with the spare cannons underneath it
+	drawRect(screen, 10, frameHeight-38, frameWidth-20, 2, colorLives)
 	for i := 0; i < g.lives; i++ {
 		op := &ebiten.DrawImageOptions{}
 		op.GeoM.Translate(float64(16+i*32), frameHeight-30)
-		screen.DrawImage(playerImage, op)
+		screen.DrawImage(livesImage, op)
 	}
 }
 
 func init() {
-	img, _, err := ebitenutil.NewImageFromFile("assets/player.png")
-	if err != nil {
-		log.Fatal(err)
-	}
-	playerImage = ebiten.NewImageFromImage(img)
-	img, _, err = ebitenutil.NewImageFromFile("assets/bullet.png")
-	if err != nil {
-		log.Fatal(err)
-	}
-	bulletImage = ebiten.NewImageFromImage(img)
-	img, _, err = ebitenutil.NewImageFromFile("assets/playerDeath1.png")
-	if err != nil {
-		log.Fatal(err)
-	} else {
-		playerDeath1 = ebiten.NewImageFromImage(img)
-	}
-	img, _, err = ebitenutil.NewImageFromFile("assets/playerDeath2.png")
-	if err != nil {
-		log.Fatal(err)
-	} else {
-		playerDeath2 = ebiten.NewImageFromImage(img)
-	}
-	img, _, err = ebitenutil.NewImageFromFile("assets/squid.png")
-	if err != nil {
-		log.Fatal(err)
-	}
-	squidImage = ebiten.NewImageFromImage(img)
-	img, _, err = ebitenutil.NewImageFromFile("assets/crab.png")
-	if err != nil {
-		log.Fatal(err)
-	}
-	crabImage = ebiten.NewImageFromImage(img)
-	img, _, err = ebitenutil.NewImageFromFile("assets/octopus.png")
-	if err != nil {
-		log.Fatal(err)
-	}
-	octopusImage = ebiten.NewImageFromImage(img)
-	img, _, err = ebitenutil.NewImageFromFile("assets/squid2.png")
-	if err != nil {
-		log.Fatal(err)
-	}
-	squidImage2 = ebiten.NewImageFromImage(img)
-	img, _, err = ebitenutil.NewImageFromFile("assets/crab2.png")
-	if err != nil {
-		log.Fatal(err)
-	}
-	crabImage2 = ebiten.NewImageFromImage(img)
-	img, _, err = ebitenutil.NewImageFromFile("assets/octopus2.png")
-	if err != nil {
-		log.Fatal(err)
-	}
-	octopusImage2 = ebiten.NewImageFromImage(img)
-	img, _, err = ebitenutil.NewImageFromFile("assets/ufo.png")
-	if err != nil {
-		log.Fatal(err)
-	}
-	ufoImage = ebiten.NewImageFromImage(img)
-	img, _, err = ebitenutil.NewImageFromFile("assets/death.png")
-	if err != nil {
-		log.Fatal(err)
-	}
-	deathImage = ebiten.NewImageFromImage(img)
+	pixelImage = ebiten.NewImage(1, 1)
+	pixelImage.Fill(color.White)
+	initFont()
+
+	playerImage = loadTinted("assets/player.png", colorPlayer)
+	livesImage = loadTinted("assets/player.png", colorLives)
+	bulletImage = loadTinted("assets/bullet.png", colorPlayerBullet)
+	enemyBulletImage = loadTinted("assets/bullet.png", colorEnemyBullet)
+	playerDeath1 = loadTinted("assets/playerDeath1.png", colorPlayer)
+	playerDeath2 = loadTinted("assets/playerDeath2.png", colorPlayer)
+	squidImage = loadTinted("assets/squid.png", colorSquid)
+	squidImage2 = loadTinted("assets/squid2.png", colorSquid)
+	crabImage = loadTinted("assets/crab.png", colorCrab)
+	crabImage2 = loadTinted("assets/crab2.png", colorCrab)
+	octopusImage = loadTinted("assets/octopus.png", colorOctopus)
+	octopusImage2 = loadTinted("assets/octopus2.png", colorOctopus)
+	ufoImage = loadTinted("assets/ufo.png", colorUfo)
+	deathImage = loadTinted("assets/death.png", colorOctopus)
 }
 
 func (g *Game) Draw(screen *ebiten.Image) {
 	if g.mode == ModeStart {
-		ebitenutil.DebugPrintAt(screen, "Press SPACE to Start", frameWidth/2-80, frameHeight/2)
+		drawTextCentered(screen, "PRESS SPACE TO START", frameWidth/2, frameHeight/2, 2, colorValue)
 		return
 	}
 	if g.mode == ModePause {
-		ebitenutil.DebugPrintAt(screen, "Game Paused. Press P to Resume", frameWidth/2-120, frameHeight/2)
+		drawTextCentered(screen, "GAME PAUSED", frameWidth/2, frameHeight/2-20, 3, colorLabel)
+		drawTextCentered(screen, "PRESS P TO RESUME", frameWidth/2, frameHeight/2+30, 2, colorValue)
 		return
 	}
 	if g.mode == ModeWon {
-		ebitenutil.DebugPrintAt(screen, fmt.Sprint("You won! Entering level ", g.level), frameWidth/2-100, frameHeight/2)
-		ebitenutil.DebugPrintAt(screen, "Press SPACE to continue", frameWidth/2-80, frameHeight/2+30)
+		drawTextCentered(screen, "YOU WON!", frameWidth/2, frameHeight/2-30, 3, colorLabel)
+		drawTextCentered(screen, fmt.Sprint("ENTERING LEVEL ", g.level), frameWidth/2, frameHeight/2+16, 2, colorValue)
+		drawTextCentered(screen, "PRESS SPACE TO CONTINUE", frameWidth/2, frameHeight/2+50, 2, colorValue)
 		return
 	}
 	if g.mode == ModeGameOver {
-		ebitenutil.DebugPrintAt(screen, "Game Over! Press R to Restart", frameWidth/2-120, frameHeight/2)
-		ebitenutil.DebugPrintAt(screen, fmt.Sprint("Score: ", g.score), frameWidth/2-120, frameHeight/2+30)
+		drawTextCentered(screen, "GAME OVER", frameWidth/2, frameHeight/2-40, 3, colorWarning)
+		drawTextCentered(screen, fmt.Sprintf("SCORE %05d", g.score), frameWidth/2, frameHeight/2+8, 2, colorValue)
+		drawTextCentered(screen, "PRESS R TO RESTART", frameWidth/2, frameHeight/2+44, 2, colorValue)
 		return
 	}
 	g.player.draw(screen)
@@ -545,7 +574,7 @@ func (g *Game) Update() error {
 		return nil
 	}
 	if g.mode == ModeStart {
-		if inpututil.IsKeyJustPressed(ebiten.KeySpace) {
+		if autostart || inpututil.IsKeyJustPressed(ebiten.KeySpace) {
 			g.mode = ModePlaying
 			spawnWave(g)
 		}
@@ -611,4 +640,110 @@ func main() {
 	if err := ebiten.RunGame(&Game{mode: ModeStart, lives: 3, level: 0}); err != nil {
 		log.Fatal(err)
 	}
+}
+
+var glyphRows = map[rune][7]string{
+	' ': {".....", ".....", ".....", ".....", ".....", ".....", "....."},
+	'A': {".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"},
+	'B': {"####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."},
+	'C': {".####", "#....", "#....", "#....", "#....", "#....", ".####"},
+	'D': {"####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."},
+	'E': {"#####", "#....", "#....", "####.", "#....", "#....", "#####"},
+	'F': {"#####", "#....", "#....", "####.", "#....", "#....", "#...."},
+	'G': {".####", "#....", "#....", "#.###", "#...#", "#...#", ".####"},
+	'H': {"#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"},
+	'I': {"#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"},
+	'J': {"..###", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."},
+	'K': {"#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"},
+	'L': {"#....", "#....", "#....", "#....", "#....", "#....", "#####"},
+	'M': {"#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"},
+	'N': {"#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"},
+	'O': {".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."},
+	'P': {"####.", "#...#", "#...#", "####.", "#....", "#....", "#...."},
+	'Q': {".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"},
+	'R': {"####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"},
+	'S': {".####", "#....", "#....", ".###.", "....#", "....#", "####."},
+	'T': {"#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."},
+	'U': {"#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."},
+	'V': {"#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."},
+	'W': {"#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"},
+	'X': {"#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"},
+	'Y': {"#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."},
+	'Z': {"#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"},
+	'0': {".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."},
+	'1': {"..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."},
+	'2': {".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"},
+	'3': {"####.", "....#", "....#", ".###.", "....#", "....#", "####."},
+	'4': {"...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."},
+	'5': {"#####", "#....", "####.", "....#", "....#", "#...#", ".###."},
+	'6': {".###.", "#....", "#....", "####.", "#...#", "#...#", ".###."},
+	'7': {"#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."},
+	'8': {".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."},
+	'9': {".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."},
+	'!': {"..#..", "..#..", "..#..", "..#..", "..#..", ".....", "..#.."},
+	'.': {".....", ".....", ".....", ".....", ".....", ".##..", ".##.."},
+	':': {".....", ".##..", ".##..", ".....", ".##..", ".##..", "....."},
+	'-': {".....", ".....", ".....", "#####", ".....", ".....", "....."},
+}
+
+const (
+	glyphWidth  = 5
+	glyphHeight = 7
+	glyphStride = 6
+)
+
+var (
+	fontAtlas *ebiten.Image
+	glyphSlot = map[rune]int{}
+)
+
+// initFont draws every letter once into one picture, so text is just cut-outs of it.
+func initFont() {
+	atlas := image.NewNRGBA(image.Rect(0, 0, len(glyphRows)*glyphStride, glyphHeight))
+	slot := 0
+	for r, rows := range glyphRows {
+		glyphSlot[r] = slot
+		for y, row := range rows {
+			for x, cell := range row {
+				if cell == '#' {
+					atlas.SetNRGBA(slot*glyphStride+x, y, color.NRGBA{255, 255, 255, 255})
+				}
+			}
+		}
+		slot++
+	}
+	fontAtlas = ebiten.NewImageFromImage(atlas)
+}
+
+func textWidth(text string, scale float64) float64 {
+	n := len([]rune(text))
+	if n == 0 {
+		return 0
+	}
+	return float64(n*glyphStride-1) * scale
+}
+
+func drawText(screen *ebiten.Image, text string, x, y int, scale float64, c color.Color) {
+	cursor := float64(x)
+	for _, r := range strings.ToUpper(text) {
+		slot, ok := glyphSlot[r]
+		if !ok {
+			slot = glyphSlot[' ']
+		}
+		cut := image.Rect(slot*glyphStride, 0, slot*glyphStride+glyphWidth, glyphHeight)
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Scale(scale, scale)
+		op.GeoM.Translate(cursor, float64(y))
+		op.ColorScale.ScaleWithColor(c)
+		screen.DrawImage(fontAtlas.SubImage(cut).(*ebiten.Image), op)
+		cursor += glyphStride * scale
+	}
+}
+
+func drawTextCentered(screen *ebiten.Image, text string, centerX, y int, scale float64, c color.Color) {
+	drawText(screen, text, centerX-int(textWidth(text, scale)/2), y, scale, c)
+}
+
+func drawTextRight(screen *ebiten.Image, text string, rightX, y int, scale float64, c color.Color) {
+	drawText(screen, text, rightX-int(textWidth(text, scale)), y, scale, c)
 }
