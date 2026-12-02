@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>space-invaders (game)</title>
+<style>
+  /* transparent, so the starfield and glow of the screen show behind the game */
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  /* the game takes the keyboard without a click, so hide the browser's focus ring around it */
+  canvas { outline: 0; }
+</style>
+<script src="wasm_exec.js"></script>
+</head>
+<body>
+<script>
+  // This page only runs the game. The page around it (index.html) shows the loading bar,
+  // so this file reports its progress with messages.
+  (function () {
+    function send(message) {
+      try { parent.postMessage(message, location.origin); } catch (e) { /* not inside a frame */ }
+    }
+
+    // Downloads game.wasm piece by piece so the page around us can show how far along it is.
+    async function download() {
+      var response = await fetch('game.wasm');
+      if (!response.ok) throw new Error('download failed');
+
+      // A compressed file arrives larger than its Content-Length says, so then the size is unknown.
+      var compressed = response.headers.get('Content-Encoding');
+      var total = compressed ? 0 : parseInt(response.headers.get('Content-Length') || '0', 10);
+
+      if (!response.body || !response.body.getReader) {
+        send({ type: 'progress', received: 0, total: 0 });
+        return new Uint8Array(await response.arrayBuffer());
+      }
+
+      var reader = response.body.getReader();
+      var chunks = [];
+      var received = 0;
+      for (;;) {
+        var step = await reader.read();
+        if (step.done) break;
+        chunks.push(step.value);
+        received += step.value.length;
+        send({ type: 'progress', received: received, total: total });
+      }
+
+      var bytes = new Uint8Array(received);
+      var offset = 0;
+      chunks.forEach(function (chunk) {
+        bytes.set(chunk, offset);
+        offset += chunk.length;
+      });
+      return bytes;
+    }
+
+    // Gives the keyboard to the game's canvas. The page around us calls this once the game is up,
+    // so the arrow keys work without clicking the screen first.
+    window.focusGame = function () {
+      var canvas = document.querySelector('canvas');
+      if (canvas) {
+        if (!canvas.hasAttribute('tabindex')) canvas.tabIndex = 0;
+        canvas.focus();
+      }
+      window.focus();
+      return !!canvas && document.activeElement === canvas;
+    };
+
+    async function start() {
+      var go = new Go();
+      var bytes = await download();
+      send({ type: 'starting' });
+      var result = await WebAssembly.instantiate(bytes, go.importObject);
+      go.run(result.instance); // keeps running, so we do not wait for it
+      send({ type: 'ready' });
+      // The canvas appears a moment after the game starts, so try for a little while.
+      var tries = 0;
+      var timer = setInterval(function () {
+        if (window.focusGame() || ++tries > 40) clearInterval(timer);
+      }, 50);
+    }
+
+    start().catch(function () { send({ type: 'error' }); });
+  })();
+</script>
+</body>
+</html>
